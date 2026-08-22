@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>キャンプギア 重量バジェット計算機</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-green-50 min-h-screen">
+<div class="max-w-4xl mx-auto p-4">
+  <h1 class="text-2xl font-bold text-center text-green-800 mb-6">🏕️ キャンプギア 重量バジェット計算機</h1>
+
+  <!-- ギア追加フォーム -->
+  <div class="bg-white rounded-xl shadow p-4 mb-4">
+    <h2 class="text-lg font-semibold mb-3 text-gray-700">ギアを追加</h2>
+    <div class="flex flex-wrap gap-2">
+      <input id="gearName" type="text" placeholder="ギア名" class="border rounded-lg px-3 py-2 text-sm flex-1 min-w-32 focus:outline-none focus:ring-2 focus:ring-green-400" aria-label="ギア名">
+      <select id="gearCategory" class="border rounded-lg px-3 py-2 text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-green-400" aria-label="カテゴリ">
+        <option value="shelter">シェルター</option>
+        <option value="sleep">寝具</option>
+        <option value="cooking">調理</option>
+        <option value="wear">ウェア</option>
+        <option value="other">その他</option>
+      </select>
+      <input id="gearWeight" type="number" placeholder="重量(g)" min="0" class="border rounded-lg px-3 py-2 text-sm w-28 focus:outline-none focus:ring-2 focus:ring-green-400" aria-label="重量(g)">
+      <label class="flex items-center gap-1 text-sm text-gray-600 cursor-pointer">
+        <input id="gearEssential" type="checkbox" class="rounded" aria-label="必須フラグ"> 必須
+      </label>
+      <button onclick="addGear()" class="bg-green-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-green-700 transition" aria-label="ギアを追加">追加</button>
+    </div>
+  </div>
+
+  <!-- 目標ベースウェイト -->
+  <div class="bg-white rounded-xl shadow p-4 mb-4">
+    <div class="flex flex-wrap items-center gap-3">
+      <label class="text-sm font-semibold text-gray-700">目標ベースウェイト (g):</label>
+      <input id="targetWeight" type="number" min="0" placeholder="例: 5000" class="border rounded-lg px-3 py-2 text-sm w-32 focus:outline-none focus:ring-2 focus:ring-green-400" oninput="render()" aria-label="目標ベースウェイト">
+      <span class="text-xs text-gray-400">消耗品以外の総重量目標</span>
+    </div>
+  </div>
+
+  <!-- 集計 -->
+  <div class="grid md:grid-cols-3 gap-4 mb-4">
+    <div class="bg-white rounded-xl shadow p-4 text-center">
+      <div class="text-xs text-gray-500 mb-1">合計重量</div>
+      <div id="totalWeight" class="text-3xl font-bold text-gray-800">0 g</div>
+    </div>
+    <div class="bg-white rounded-xl shadow p-4 text-center">
+      <div class="text-xs text-gray-500 mb-1">ベースウェイト</div>
+      <div id="baseWeight" class="text-3xl font-bold text-green-700">0 g</div>
+    </div>
+    <div class="bg-white rounded-xl shadow p-4 text-center">
+      <div class="text-xs text-gray-500 mb-1">目標との差</div>
+      <div id="weightDiff" class="text-3xl font-bold text-gray-400">—</div>
+    </div>
+  </div>
+
+  <!-- 削減候補 & 円グラフ -->
+  <div class="grid md:grid-cols-2 gap-4 mb-4">
+    <div class="bg-white rounded-xl shadow p-4">
+      <h2 class="text-lg font-semibold mb-3 text-gray-700">削減候補（非必須・重い順）</h2>
+      <div id="suggestions" class="space-y-1">
+        <p class="text-gray-400 text-sm">目標設定後に表示されます</p>
+      </div>
+    </div>
+    <div class="bg-white rounded-xl shadow p-4 flex flex-col items-center">
+      <h2 class="text-lg font-semibold mb-3 text-gray-700">カテゴリ別重量</h2>
+      <svg id="pieChart" width="180" height="180" viewBox="0 0 180 180" aria-label="カテゴリ別重量円グラフ"></svg>
+      <div id="pieLegend" class="mt-2 flex flex-wrap gap-2 justify-center text-xs"></div>
+    </div>
+  </div>
+
+  <!-- ギアリスト -->
+  <div class="bg-white rounded-xl shadow p-4">
+    <h2 class="text-lg font-semibold mb-3 text-gray-700">ギアリスト</h2>
+    <div id="gearList" class="space-y-1"></div>
+    <p id="emptyMsg" class="text-gray-400 text-sm text-center py-4">ギアがありません。上のフォームから追加してください。</p>
+  </div>
+</div>
+
+<script>
+function escapeHtml(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+
+const CAT_LABELS = {shelter:'シェルター',sleep:'寝具',cooking:'調理',wear:'ウェア',other:'その他'};
+const CAT_COLORS = {shelter:'#34d399',sleep:'#60a5fa',cooking:'#f59e0b',wear:'#f472b6',other:'#a78bfa'};
+
+let gears = JSON.parse(localStorage.getItem('camping_gears') || '[]');
+
+function save() { localStorage.setItem('camping_gears', JSON.stringify(gears)); }
+
+function addGear() {
+  const name = document.getElementById('gearName').value.trim();
+  const category = document.getElementById('gearCategory').value;
+  const weight = parseInt(document.getElementById('gearWeight').value);
+  const essential = document.getElementById('gearEssential').checked;
+  if (!name) { alert('ギア名を入力してください'); return; }
+  if (isNaN(weight) || weight < 0) { alert('重量を正しく入力してください'); return; }
+  gears.push({ id: Date.now(), name, category, weight, essential });
+  save();
+  document.getElementById('gearName').value = '';
+  document.getElementById('gearWeight').value = '';
+  document.getElementById('gearEssential').checked = false;
+  render();
+}
+
+function removeGear(id) {
+  gears = gears.filter(g => g.id !== id);
+  save();
+  render();
+}
+
+function renderPie(catWeights) {
+  const svg = document.getElementById('pieChart');
+  const legend = document.getElementById('pieLegend');
+  svg.innerHTML = '';
+  legend.innerHTML = '';
+  const total = Object.values(catWeights).reduce((a, b) => a + b, 0);
+  if (total === 0) return;
+  const cx = 90, cy = 90, r = 80;
+  let angle = -Math.PI / 2;
+  for (const [cat, w] of Object.entries(catWeights)) {
+    if (w === 0) continue;
+    const slice = (w / total) * 2 * Math.PI;
+    const x1 = cx + r * Math.cos(angle);
+    const y1 = cy + r * Math.sin(angle);
+    angle += slice;
+    const x2 = cx + r * Math.cos(angle);
+    const y2 = cy + r * Math.sin(angle);
+    const large = slice > Math.PI ? 1 : 0;
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', `M${cx},${cy} L${x1.toFixed(2)},${y1.toFixed(2)} A${r},${r} 0 ${large},1 ${x2.toFixed(2)},${y2.toFixed(2)} Z`);
+    path.setAttribute('fill', CAT_COLORS[cat]);
+    svg.appendChild(path);
+
+    const li = document.createElement('span');
+    li.className = 'flex items-center gap-1';
+    const dot = document.createElement('span');
+    dot.className = 'inline-block w-3 h-3 rounded-full';
+    dot.style.background = CAT_COLORS[cat];
+    const txt = document.createElement('span');
+    txt.textContent = `${CAT_LABELS[cat]} ${w}g`;
+    li.appendChild(dot);
+    li.appendChild(txt);
+    legend.appendChild(li);
+  }
+}
+
+function render() {
+  const totalW = gears.reduce((s, g) => s + g.weight, 0);
+  const baseW = gears.filter(g => g.essential).reduce((s, g) => s + g.weight, 0);
+  document.getElementById('totalWeight').textContent = totalW.toLocaleString() + ' g';
+  document.getElementById('baseWeight').textContent = baseW.toLocaleString() + ' g';
+
+  const target = parseInt(document.getElementById('targetWeight').value);
+  const diffEl = document.getElementById('weightDiff');
+  const sugEl = document.getElementById('suggestions');
+
+  if (!isNaN(target) && target > 0) {
+    const diff = baseW - target;
+    if (diff > 0) {
+      diffEl.textContent = `+${diff.toLocaleString()} g 超過`;
+      diffEl.className = 'text-3xl font-bold text-red-500';
+      // 削減候補
+      const nonEssential = gears.filter(g => !g.essential).sort((a, b) => b.weight - a.weight);
+      sugEl.innerHTML = '';
+      if (nonEssential.length === 0) {
+        const p = document.createElement('p');
+        p.className = 'text-gray-400 text-sm';
+        p.textContent = '非必須ギアがありません';
+        sugEl.appendChild(p);
+      } else {
+        let acc = 0;
+        for (const g of nonEssential) {
+          const row = document.createElement('div');
+          row.className = 'flex items-center gap-2 text-sm bg-red-50 rounded px-2 py-1';
+          const badge = document.createElement('span');
+          badge.className = 'text-xs bg-orange-200 text-orange-800 rounded px-1';
+          badge.textContent = CAT_LABELS[g.category] || g.category;
+          const name = document.createElement('span');
+          name.className = 'flex-1 text-gray-700';
+          name.textContent = g.name;
+          const wt = document.createElement('span');
+          wt.className = 'font-semibold text-red-600';
+          wt.textContent = `${g.weight}g`;
+          row.appendChild(badge);
+          row.appendChild(name);
+          row.appendChild(wt);
+          sugEl.appendChild(row);
+          acc += g.weight;
+          if (acc >= diff) break;
+        }
+      }
+    } else {
+      diffEl.textContent = `${Math.abs(diff).toLocaleString()} g 余裕`;
+      diffEl.className = 'text-3xl font-bold text-green-600';
+      const p = document.createElement('p');
+      p.className = 'text-green-600 text-sm';
+      p.textContent = '目標ベースウェイト達成！';
+      sugEl.innerHTML = '';
+      sugEl.appendChild(p);
+    }
+  } else {
+    diffEl.textContent = '—';
+    diffEl.className = 'text-3xl font-bold text-gray-400';
+    sugEl.innerHTML = '';
+    const p = document.createElement('p');
+    p.className = 'text-gray-400 text-sm';
+    p.textContent = '目標設定後に表示されます';
+    sugEl.appendChild(p);
+  }
+
+  // 円グラフ
+  const catWeights = {};
+  for (const cat of Object.keys(CAT_LABELS)) catWeights[cat] = 0;
+  for (const g of gears) catWeights[g.category] = (catWeights[g.category] || 0) + g.weight;
+  renderPie(catWeights);
+
+  // ギアリスト
+  const listEl = document.getElementById('gearList');
+  const emptyMsg = document.getElementById('emptyMsg');
+  listEl.innerHTML = '';
+  if (gears.length === 0) { emptyMsg.style.display = ''; return; }
+  emptyMsg.style.display = 'none';
+
+  for (const g of gears) {
+    const row = document.createElement('div');
+    row.className = 'flex items-center gap-2 text-sm bg-gray-50 rounded-lg px-3 py-2';
+    const badge = document.createElement('span');
+    badge.className = 'text-xs px-2 py-0.5 rounded-full text-white';
+    badge.style.background = CAT_COLORS[g.category] || '#888';
+    badge.textContent = CAT_LABELS[g.category] || g.category;
+    const name = document.createElement('span');
+    name.className = 'flex-1 font-medium text-gray-800';
+    name.textContent = g.name;
+    const essential = document.createElement('span');
+    essential.className = `text-xs px-1 rounded ${g.essential ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-500'}`;
+    essential.textContent = g.essential ? '必須' : '任意';
+    const wt = document.createElement('span');
+    wt.className = 'font-semibold text-gray-700 w-16 text-right';
+    wt.textContent = `${g.weight}g`;
+    const del = document.createElement('button');
+    del.className = 'text-red-400 hover:text-red-600 text-xs px-2 py-1 rounded';
+    del.textContent = '削除';
+    del.setAttribute('aria-label', `${g.name}を削除`);
+    del.onclick = () => removeGear(g.id);
+    row.appendChild(badge);
+    row.appendChild(name);
+    row.appendChild(essential);
+    row.appendChild(wt);
+    row.appendChild(del);
+    listEl.appendChild(row);
+  }
+}
+
+render();
+</script>
+</body>
+</html>
